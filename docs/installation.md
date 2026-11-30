@@ -83,3 +83,17 @@ However, by passing the following flag,`-a, --test-all-containers` version-check
 - `resolve-sha-to-tags.version-checker.io/my-container`: is used to
     resolve images specified using sha256 in kubernetes manifests to valid semver
     tags. To enable this the annotation value must be set to "true".
+
+- `min-age.version-checker.io/my-container: 24h`: only suggest upgrades to
+    image tags that have been published upstream for at least this duration. The
+    value is a Go duration string (for example `24h`, `1h30m`). When set, a
+    newer tag that is still inside the observation window will not be suggested,
+    and will not mask an older tag that has already been observed for long
+    enough; the most suitable older tag is suggested instead. A candidate whose
+    publication time cannot be confirmed by the registry is never suggested, and
+    is reported as pending rather than assumed to be old or new from its tag
+    name or the time the check ran. This option can be combined with
+    `use-sha.version-checker.io`.
+
+    When no `min-age` is set (the default), the newest matching tag is used as
+    before, regardless of when it was published.

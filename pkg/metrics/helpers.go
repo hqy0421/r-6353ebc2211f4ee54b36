@@ -31,6 +31,18 @@ func buildLastUpdatedLabels(namespace, pod, container, containerType, imageURL s
 	}
 }
 
+func buildPendingLabels(namespace, pod, container, containerType, imageURL, version, reason string) prometheus.Labels {
+	return prometheus.Labels{
+		"namespace":      namespace,
+		"pod":            pod,
+		"container_type": containerType,
+		"container":      container,
+		"image":          imageURL,
+		"version":        version,
+		"reason":         reason,
+	}
+}
+
 func buildPodPartialLabels(namespace, pod string) prometheus.Labels {
 	return prometheus.Labels{
 		"namespace": namespace,

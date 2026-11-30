@@ -35,4 +35,10 @@ const (
 
 	// PinPatchAnnotationKey will pin the patch version to check.
 	PinPatchAnnotationKey = "pin-patch.version-checker.io"
+
+	// MinAgeAnnotationKey will only suggest upgrades to tags that have been
+	// published for at least this duration. The value is a Go duration string,
+	// for example "24h" or "1h30m". Tags whose publication time cannot be
+	// confirmed are never suggested.
+	MinAgeAnnotationKey = "min-age.version-checker.io"
 )

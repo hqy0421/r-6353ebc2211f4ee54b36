@@ -29,6 +29,23 @@ type Result struct {
 	// Available indicates whether the running image was found upstream. Nil
 	// means availability could not be determined (a lookup error occurred).
 	Available *bool
+	// Pending describes an upgrade candidate that is being withheld by the
+	// configured observation window, because it has not been published for long
+	// enough yet or its publication time cannot be confirmed. It is nil when no
+	// such candidate exists, including when no observation window is
+	// configured.
+	Pending *Pending
+}
+
+// Pending describes a withheld upgrade candidate.
+type Pending struct {
+	// Version is the candidate's tag.
+	Version string
+	// Reason explains why the candidate cannot be suggested yet.
+	Reason api.PendingReason
+	// ObservedFor is how long the candidate has been published. It is only set
+	// when Reason is api.PendingReasonObservation.
+	ObservedFor time.Duration
 }
 
 func New(search search.Searcher) *Checker {
@@ -101,6 +118,28 @@ func (c *Checker) Container(ctx context.Context, log *logrus.Entry,
 		}
 	}
 
+	// When an observation window is configured, surface the most relevant
+	// withheld candidate so callers can report that an upgrade exists but is
+	// still being observed (or that its publication time cannot be confirmed).
+	if opts.MinAge > 0 {
+		selection, selErr := c.search.SelectImage(ctx, imageURL, opts)
+		if selErr != nil {
+			log.WithField("module", "checker").Warnf("failed to select pending candidates: %s", selErr)
+		} else if selection != nil {
+			if pending := selection.PrimaryPending(); pending != nil {
+				version := pending.Tag.Tag
+				if version == "" {
+					version = pending.Tag.SHA
+				}
+				result.Pending = &Pending{
+					Version:     version,
+					Reason:      pending.Reason,
+					ObservedFor: pending.ObservedFor,
+				}
+			}
+		}
+	}
+
 	return result, nil
 }
 
@@ -123,7 +162,7 @@ func (c *Checker) handleSHA(ctx context.Context, imageURL, statusSHA string, opt
 		return nil, err
 	}
 
-	if usingTag {
+	if usingTag && result.LatestVersion != "" {
 		result.CurrentVersion = fmt.Sprintf("%s@%s", currentTag, result.CurrentVersion)
 	}
 
@@ -135,6 +174,17 @@ func (c *Checker) handleSemver(ctx context.Context, imageURL, statusSHA, current
 	latestImage, isLatest, err := c.isLatestSemver(ctx, imageURL, statusSHA, currentImage, opts)
 	if err != nil {
 		return nil, err
+	}
+
+	// No candidate is eligible right now. The current image is not "latest",
+	// but there is no upgrade to suggest either: every newer tag is withheld by
+	// the observation window.
+	if latestImage == nil {
+		return &Result{
+			CurrentVersion: currentTag,
+			ImageURL:       imageURL,
+			IsLatest:       false,
+		}, nil
 	}
 
 	latestVersion := latestImage.Tag
@@ -164,6 +214,14 @@ func (c *Checker) isLatestSemver(ctx context.Context, imageURL, currentSHA strin
 	latestImage, err := c.search.LatestImage(ctx, imageURL, opts)
 	if err != nil {
 		return nil, false, err
+	}
+
+	// A new lookup that could not resolve any candidate means every candidate
+	// is being withheld by the observation window. That is a definitive answer:
+	// there is no upgrade to suggest right now. Report it as not latest, and
+	// carry the withheld candidate so the caller can explain why.
+	if latestImage == nil {
+		return nil, false, nil
 	}
 
 	latestImageV := semver.Parse(latestImage.Tag)
@@ -210,20 +268,22 @@ func (c *Checker) isLatestSHA(ctx context.Context, imageURL, currentSHA string, 
 		latestVersion string
 	)
 
-	if latestImage.SHA != "" {
+	if latestImage != nil && latestImage.SHA != "" {
 		isLatest = latestImage.SHA == currentSHA
 		latestVersion = latestImage.SHA
 	}
 
-	for _, child := range latestImage.Children {
-		if child.SHA == currentSHA {
-			isLatest = true
-			latestVersion = child.SHA
-			break
+	if latestImage != nil {
+		for _, child := range latestImage.Children {
+			if child.SHA == currentSHA {
+				isLatest = true
+				latestVersion = child.SHA
+				break
+			}
 		}
 	}
 
-	if len(latestImage.Tag) > 0 && latestVersion != "" {
+	if latestImage != nil && len(latestImage.Tag) > 0 && latestVersion != "" {
 		latestVersion = fmt.Sprintf("%s@%s", latestImage.Tag, latestVersion)
 	}
 

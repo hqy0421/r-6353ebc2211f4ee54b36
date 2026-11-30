@@ -2,7 +2,6 @@ package version
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"time"
 
@@ -22,6 +21,10 @@ type Version struct {
 
 	client     client.ClientHandler
 	imageCache *cache.Cache
+
+	// now supplies the current time when applying an observation window. It is
+	// a field so tests can control the clock.
+	now func() time.Time
 }
 
 func New(log *logrus.Entry, client client.ClientHandler, cacheTimeout time.Duration) *Version {
@@ -30,11 +33,28 @@ func New(log *logrus.Entry, client client.ClientHandler, cacheTimeout time.Durat
 	v := &Version{
 		log:    log,
 		client: client,
+		now:    time.Now,
 	}
 
 	v.imageCache = cache.New(log, cacheTimeout, v)
 
 	return v
+}
+
+// Now returns the version getter's current time. Callers that need to agree on
+// the same clock (e.g. cache freshness checks) should use this rather than
+// time.Now.
+func (v *Version) Now() time.Time {
+	if v.now == nil {
+		return time.Now()
+	}
+	return v.now()
+}
+
+// SetClock overrides the version getter's time source. It exists so tests can
+// drive observation windows deterministically.
+func (v *Version) SetClock(now func() time.Time) {
+	v.now = now
 }
 
 // LatestTagFromImage will return the latest tag given an imageURL, according
@@ -46,34 +66,35 @@ func (v *Version) LatestTagFromImage(ctx context.Context, imageURL string, opts 
 	}
 	tags := tagsI.([]api.ImageTag)
 
-	var tag *api.ImageTag
-
-	// If UseSHA then return early
 	if opts.UseSHA {
-		tag, err = latestSHA(opts, tags)
-		if err != nil {
-			return nil, err
-		}
-
+		tag := selectSHA(opts, tags, v.Now()).Latest
 		if tag == nil {
 			return nil, versionerrors.NewVersionErrorNotFound(
 				"%s: failed to find latest image based on SHA", imageURL)
 		}
-	} else {
-		tag, err = latestSemver(opts, tags)
-		if err != nil {
-			return nil, err
-		}
-
-		if tag == nil {
-			optsBytes, _ := json.Marshal(opts)
-			return nil, versionerrors.NewVersionErrorNotFound(
-				"%s: no tags found with these option constraints: %s",
-				imageURL, optsBytes)
-		}
+		return tag, nil
 	}
 
-	return tag, err
+	// Preserve the semver path's error semantics: no suitable tag is a plain
+	// error rather than a "version not found" error.
+	return latestSemver(opts, tags)
+}
+
+// SelectTag returns the outcome of choosing an upgrade candidate, including
+// the candidates that are withheld by the observation window. The returned
+// selection is never nil; its Latest field is nil when no tag qualifies.
+func (v *Version) SelectTag(ctx context.Context, imageURL string, opts *api.Options) (*Selection, error) {
+	tagsI, err := v.imageCache.Get(ctx, imageURL, imageURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	tags := tagsI.([]api.ImageTag)
+
+	if opts.UseSHA {
+		return selectSHA(opts, tags, v.Now()), nil
+	}
+
+	return selectSemver(opts, tags, v.Now()), nil
 }
 
 // ResolveSHAToTag Resolve a SHA to a tag if possible

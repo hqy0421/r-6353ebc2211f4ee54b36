@@ -4,6 +4,7 @@ import (
 	"context"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/sirupsen/logrus"
 	corev1 "k8s.io/api/core/v1"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/jetstack/version-checker/pkg/api"
 	"github.com/jetstack/version-checker/pkg/controller/internal/fake/search"
+	"github.com/jetstack/version-checker/pkg/version"
 	"github.com/jetstack/version-checker/pkg/version/semver"
 )
 
@@ -724,4 +726,87 @@ func TestURLAndTagFromImage(t *testing.T) {
 
 func stringp(s string) *string {
 	return &s
+}
+
+func TestContainerObservationWindow(t *testing.T) {
+	now := time.Now()
+
+	t.Run("no pending candidate is reported without a window", func(t *testing.T) {
+		checker := New(search.New().With(&api.ImageTag{Tag: "v1.1.0"}, nil))
+		pod := podWithStatus("localhost:5000/version-checker@sha:123")
+		container := &corev1.Container{Name: "test-name", Image: "localhost:5000/version-checker:v1.0.0"}
+
+		result, err := checker.Container(context.TODO(), logrus.NewEntry(logrus.New()), pod, container, &api.Options{})
+		require.NoError(t, err)
+		require.NotNil(t, result)
+		assert.Nil(t, result.Pending)
+		assert.False(t, result.IsLatest)
+		assert.Equal(t, "v1.1.0", result.LatestVersion)
+	})
+
+	t.Run("a withheld candidate is reported as pending with its reason", func(t *testing.T) {
+		selection := &version.Selection{
+			Latest: nil,
+			Pending: []version.PendingCandidate{
+				{
+					Tag:         &api.ImageTag{Tag: "v2.0.0", Timestamp: now.Add(-time.Hour)},
+					Reason:      api.PendingReasonObservation,
+					ObservedFor: time.Hour,
+				},
+			},
+		}
+		checker := New(search.New().WithSelection(selection, nil))
+		pod := podWithStatus("localhost:5000/version-checker@sha:123")
+		container := &corev1.Container{Name: "test-name", Image: "localhost:5000/version-checker:v1.0.0"}
+
+		result, err := checker.Container(context.TODO(), logrus.NewEntry(logrus.New()), pod, container,
+			&api.Options{MinAge: 48 * time.Hour})
+		require.NoError(t, err)
+		require.NotNil(t, result)
+
+		// No upgrade is suggested, and the current image is not considered
+		// latest: the newer version exists but is still being observed.
+		assert.False(t, result.IsLatest)
+		assert.Empty(t, result.LatestVersion)
+		assert.Equal(t, "v1.0.0", result.CurrentVersion)
+
+		require.NotNil(t, result.Pending)
+		assert.Equal(t, "v2.0.0", result.Pending.Version)
+		assert.Equal(t, api.PendingReasonObservation, result.Pending.Reason)
+		assert.Equal(t, time.Hour, result.Pending.ObservedFor)
+	})
+
+	t.Run("an unconfirmed publication time is reported as pending", func(t *testing.T) {
+		selection := &version.Selection{
+			Pending: []version.PendingCandidate{
+				{
+					Tag:    &api.ImageTag{Tag: "v2.0.0"},
+					Reason: api.PendingReasonUnknownPublicationTime,
+				},
+			},
+		}
+		checker := New(search.New().WithSelection(selection, nil))
+		pod := podWithStatus("localhost:5000/version-checker@sha:123")
+		container := &corev1.Container{Name: "test-name", Image: "localhost:5000/version-checker:v1.0.0"}
+
+		result, err := checker.Container(context.TODO(), logrus.NewEntry(logrus.New()), pod, container,
+			&api.Options{MinAge: 24 * time.Hour})
+		require.NoError(t, err)
+		require.NotNil(t, result)
+
+		require.NotNil(t, result.Pending)
+		assert.Equal(t, "v2.0.0", result.Pending.Version)
+		assert.Equal(t, api.PendingReasonUnknownPublicationTime, result.Pending.Reason)
+		assert.Zero(t, result.Pending.ObservedFor)
+	})
+}
+
+func podWithStatus(imageID string) *corev1.Pod {
+	return &corev1.Pod{
+		Status: corev1.PodStatus{
+			ContainerStatuses: []corev1.ContainerStatus{
+				{Name: "test-name", ImageID: imageID},
+			},
+		},
+	}
 }

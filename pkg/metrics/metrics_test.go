@@ -20,6 +20,8 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	types "k8s.io/apimachinery/pkg/types"
+
+	"github.com/jetstack/version-checker/pkg/api"
 )
 
 var fakek8s = fake.NewFakeClient()
@@ -71,6 +73,32 @@ func TestCache(t *testing.T) {
 		count := testutil.ToFloat64(mt)
 		assert.Equal(t, count, float64(0), "Expected to get a metric for containerImageChecked")
 	}
+}
+
+func TestImagePending(t *testing.T) {
+	reg := prometheus.NewRegistry()
+	pod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: "pod", Namespace: "namespace"},
+	}
+	kubeClient := fake.NewClientBuilder().WithObjects(pod).Build()
+	m := New(logrus.NewEntry(logrus.New()), reg, kubeClient)
+
+	m.ImagePending("namespace", "pod", "container", "container", "url", "v2.0.0", string(api.PendingReasonObservation))
+
+	metric, err := m.containerImagePending.GetMetricWith(buildPendingLabels(
+		"namespace", "pod", "container", "container", "url", "v2.0.0", string(api.PendingReasonObservation),
+	))
+	require.NoError(t, err)
+	assert.Equal(t, float64(1), testutil.ToFloat64(metric))
+
+	// Only one pending candidate is reported per container: registering a
+	// different one replaces the previous series rather than accumulating.
+	m.ImagePending("namespace", "pod", "container", "container", "url", "v2.1.0", string(api.PendingReasonUnknownPublicationTime))
+	assert.Equal(t, 1, testutil.CollectAndCount(m.containerImagePending.MetricVec, MetricNamespace+"_pending_upgrade"))
+
+	// An empty version clears the pending series (the candidate has matured).
+	m.ImagePending("namespace", "pod", "container", "container", "url", "", "")
+	assert.Equal(t, 0, testutil.CollectAndCount(m.containerImagePending.MetricVec, MetricNamespace+"_pending_upgrade"))
 }
 
 func TestAddImageReplacesExistingVersionMetrics(t *testing.T) {

@@ -29,6 +29,7 @@ type Metrics struct {
 	containerImageErrors    *prometheus.CounterVec
 	containerImageTimestamp *prometheus.GaugeVec
 	containerImageAvailable *prometheus.GaugeVec
+	containerImagePending   *prometheus.GaugeVec
 
 	// Kubernetes version metric
 	kubernetesVersion *prometheus.GaugeVec
@@ -116,6 +117,16 @@ func New(log *logrus.Entry, reg ctrmetrics.RegistererGatherer, cache k8sclient.R
 			"namespace", "pod", "container", "container_type", "image",
 		},
 	)
+	containerImagePending := promauto.With(reg).NewGaugeVec(
+		prometheus.GaugeOpts{
+			Namespace: MetricNamespace,
+			Name:      "pending_upgrade",
+			Help:      "An upgrade candidate that is being withheld by the configured observation window",
+		},
+		[]string{
+			"namespace", "pod", "container", "container_type", "image", "version", "reason",
+		},
+	)
 
 	return &Metrics{
 		log:   log.WithField("module", "metrics"),
@@ -129,6 +140,7 @@ func New(log *logrus.Entry, reg ctrmetrics.RegistererGatherer, cache k8sclient.R
 		kubernetesVersion:       kubernetesVersion,
 		containerImageTimestamp: containerImageTimestamp,
 		containerImageAvailable: containerImageAvailable,
+		containerImagePending:   containerImagePending,
 		roundTripper:            NewRoundTripper(reg),
 	}
 }
@@ -173,6 +185,7 @@ func (m *Metrics) RemoveImage(namespace, pod, container, containerType string) {
 	total += m.containerImageErrors.DeletePartialMatch(labels)
 	total += m.containerImageTimestamp.DeletePartialMatch(labels)
 	total += m.containerImageAvailable.DeletePartialMatch(labels)
+	total += m.containerImagePending.DeletePartialMatch(labels)
 
 	m.log.Infof("Removed %d metrics for image %s/%s/%s (%s)", total, namespace, pod, container, containerType)
 }
@@ -198,6 +211,9 @@ func (m *Metrics) RemovePod(namespace, pod string) {
 		buildPodPartialLabels(namespace, pod),
 	)
 	total += m.containerImageAvailable.DeletePartialMatch(
+		buildPodPartialLabels(namespace, pod),
+	)
+	total += m.containerImagePending.DeletePartialMatch(
 		buildPodPartialLabels(namespace, pod),
 	)
 
@@ -282,4 +298,29 @@ func (m *Metrics) ImageAvailable(namespace, pod, container, containerType, image
 	m.containerImageAvailable.With(
 		buildLastUpdatedLabels(namespace, pod, container, containerType, imageURL),
 	).Set(value)
+}
+
+// ImagePending records a withheld upgrade candidate, or clears it when version
+// is empty. At most one pending candidate is reported per container, so any
+// previous series is removed first.
+func (m *Metrics) ImagePending(namespace, pod, container, containerType, imageURL, version, reason string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	if !m.PodExists(context.Background(), namespace, pod) {
+		m.log.WithField("metric", "ImagePending").Warnf("pod %s/%s not found, not registering pending upgrade", namespace, pod)
+		return
+	}
+
+	m.containerImagePending.DeletePartialMatch(
+		buildContainerPartialLabels(namespace, pod, container, containerType),
+	)
+
+	if version == "" {
+		return
+	}
+
+	m.containerImagePending.With(
+		buildPendingLabels(namespace, pod, container, containerType, imageURL, version, reason),
+	).Set(1)
 }

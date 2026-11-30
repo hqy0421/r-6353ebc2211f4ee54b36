@@ -69,6 +69,14 @@ func (c *Cache) Get(ctx context.Context, index string, fetchIndex string, opts *
 func (c *Cache) Update(index string, item interface{}) {
 	c.store.SetDefault(index, item)
 }
+
+// GetNoFetch returns a cached item without populating the cache on a miss.
+// Callers use it when the freshness of an entry must be validated before it is
+// reused, and a stale entry needs a fresh lookup that they perform themselves.
+func (c *Cache) GetNoFetch(index string) (interface{}, bool) {
+	return c.store.Get(index)
+}
+
 func (c *Cache) Delete(index string) {
 	c.store.Delete(index)
 }

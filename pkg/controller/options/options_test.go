@@ -4,6 +4,7 @@ import (
 	"reflect"
 	"regexp"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -123,6 +124,44 @@ func TestBuild(t *testing.T) {
 				ResolveSHAToTags: true,
 			},
 			expErr: "",
+		},
+		"output options for min age": {
+			containerName: "test-name",
+			annotations: map[string]string{
+				api.MinAgeAnnotationKey + "/test-name": "24h",
+			},
+			expOptions: &api.Options{
+				MinAge: 24 * time.Hour,
+			},
+			expErr: "",
+		},
+		"min age can be combined with use sha": {
+			containerName: "test-name",
+			annotations: map[string]string{
+				api.MinAgeAnnotationKey + "/test-name": "90m",
+				api.UseSHAAnnotationKey + "/test-name": "true",
+			},
+			expOptions: &api.Options{
+				MinAge: 90 * time.Minute,
+				UseSHA: true,
+			},
+			expErr: "",
+		},
+		"invalid min age is rejected": {
+			containerName: "test-name",
+			annotations: map[string]string{
+				api.MinAgeAnnotationKey + "/test-name": "not-a-duration",
+			},
+			expOptions: nil,
+			expErr:     `failed to parse min-age.version-checker.io/test-name: time: invalid duration "not-a-duration"`,
+		},
+		"negative min age is rejected": {
+			containerName: "test-name",
+			annotations: map[string]string{
+				api.MinAgeAnnotationKey + "/test-name": "-1h",
+			},
+			expOptions: nil,
+			expErr:     `invalid min-age.version-checker.io/test-name: must not be negative`,
 		},
 		"bool options that don't have 'true' and nothing": {
 			containerName: "test-name",

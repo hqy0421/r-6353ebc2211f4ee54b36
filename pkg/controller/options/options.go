@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/jetstack/version-checker/pkg/api"
 )
@@ -42,6 +43,7 @@ func (b *Builder) Options(name string) (*api.Options, error) {
 		b.handlePinMajorOption,
 		b.handlePinMinorOption,
 		b.handlePinPatchOption,
+		b.handleMinAgeOption,
 		b.handleOverrideURLOption,
 	}
 
@@ -154,6 +156,30 @@ func (b *Builder) handleOverrideURLOption(name string, opts *api.Options, setNon
 	if overrideURL, ok := b.ans[b.index(name, api.OverrideURLAnnotationKey)]; ok {
 		opts.OverrideURL = &overrideURL
 	}
+	return nil
+}
+
+func (b *Builder) handleMinAgeOption(name string, opts *api.Options, setNonSha *bool, errs *[]string) error {
+	minAge, ok := b.ans[b.index(name, api.MinAgeAnnotationKey)]
+	if !ok {
+		return nil
+	}
+
+	// MinAge applies to both semver and SHA selection, so it does not count as
+	// a semver option and may be combined with use-sha.
+	duration, err := time.ParseDuration(minAge)
+	if err != nil {
+		*errs = append(*errs, fmt.Sprintf("failed to parse %s: %s", b.index(name, api.MinAgeAnnotationKey), err))
+		return nil
+	}
+
+	if duration < 0 {
+		*errs = append(*errs, fmt.Sprintf("invalid %s: must not be negative", b.index(name, api.MinAgeAnnotationKey)))
+		return nil
+	}
+
+	opts.MinAge = duration
+
 	return nil
 }
 

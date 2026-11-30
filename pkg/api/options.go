@@ -1,6 +1,9 @@
 package api
 
-import "regexp"
+import (
+	"regexp"
+	"time"
+)
 
 // Options is used to describe what restrictions should be used for determining
 // the latest image.
@@ -23,4 +26,11 @@ type Options struct {
 	// UseMetaData defines whether tags with '-alpha', '-debian.0' etc. is
 	// permissible.
 	UseMetaData bool `json:"use-metadata,omitempty"`
+
+	// MinAge is the minimum time an image tag must have been published before
+	// it is eligible to be suggested as an upgrade. Zero disables the
+	// observation window, preserving the default behaviour. Only tags whose
+	// publication time can be confirmed satisfy it; unconfirmed tags are
+	// reported as pending and are never suggested.
+	MinAge time.Duration `json:"min-age,omitempty"`
 }

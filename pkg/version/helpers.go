@@ -11,6 +11,18 @@ import (
 // restriction, using semver. This should not be used if UseSHA has been
 // enabled.
 func latestSemver(opts *api.Options, tags []api.ImageTag) (*api.ImageTag, error) {
+	latestImageTag := latestSemverIgnoringAge(opts, tags)
+	if latestImageTag == nil {
+		return nil, fmt.Errorf("no suitable version found")
+	}
+
+	return latestImageTag, nil
+}
+
+// latestSemverIgnoringAge returns the newest suitable semver tag, without
+// considering the observation window. It is the selection used when no
+// minimum age is configured.
+func latestSemverIgnoringAge(opts *api.Options, tags []api.ImageTag) *api.ImageTag {
 	var (
 		latestImageTag *api.ImageTag
 		latestV        *semver.SemVer
@@ -29,15 +41,17 @@ func latestSemver(opts *api.Options, tags []api.ImageTag) (*api.ImageTag, error)
 		}
 	}
 
-	if latestImageTag == nil {
-		return nil, fmt.Errorf("no suitable version found")
-	}
-
-	return latestImageTag, nil
+	return latestImageTag
 }
 
 // latestSHA will return the latest ImageTag based on image timestamps.
 func latestSHA(opts *api.Options, tags []api.ImageTag) (*api.ImageTag, error) {
+	return latestSHAIgnoringAge(opts, tags), nil
+}
+
+// latestSHAIgnoringAge returns the most recently published suitable SHA tag,
+// without considering the observation window.
+func latestSHAIgnoringAge(opts *api.Options, tags []api.ImageTag) *api.ImageTag {
 	var latestTag *api.ImageTag
 
 	for i := range tags {
@@ -51,5 +65,5 @@ func latestSHA(opts *api.Options, tags []api.ImageTag) (*api.ImageTag, error) {
 		}
 	}
 
-	return latestTag, nil
+	return latestTag
 }

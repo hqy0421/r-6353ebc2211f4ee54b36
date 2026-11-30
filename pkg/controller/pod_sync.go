@@ -128,5 +128,16 @@ func (c *PodReconciler) checkContainer(ctx context.Context, log *logrus.Entry,
 		)
 	}
 
+	pendingVersion, pendingReason := "", ""
+	if result.Pending != nil {
+		pendingVersion, pendingReason = result.Pending.Version, string(result.Pending.Reason)
+		log.Debugf("withholding upgrade candidate %s for %s: %s (observed for %s)",
+			pendingVersion, result.ImageURL, pendingReason, result.Pending.ObservedFor)
+	}
+	c.Metrics.ImagePending(pod.Namespace, pod.Name,
+		container.Name, containerType,
+		result.ImageURL, pendingVersion, pendingReason,
+	)
+
 	return nil
 }

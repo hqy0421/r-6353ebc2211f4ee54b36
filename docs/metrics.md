@@ -19,6 +19,12 @@ By default, version-checker exposes the following Prometheus metrics on `0.0.0.0
   - Value `1`: The running image (by digest or tag) still exists in the registry.
   - Value `0`: The running image was not found upstream, which can indicate the tag/digest has been deleted and future pulls may fail.
   - Not emitted when availability cannot be determined (e.g. a transient registry lookup error), to avoid false negatives.
+- `version_checker_pending_upgrade`: An upgrade candidate that exists upstream but is being withheld by a `min-age` observation window.
+  - Labels: `namespace`, `pod`, `container`, `container_type`, `image`, `version`, `reason`
+  - Emitted only when `min-age.version-checker.io` is configured for the container, and at most once per container (the most relevant withheld candidate).
+  - `reason="observation"`: the candidate has a confirmed publication time but has not yet been published for the configured `min-age`.
+  - `reason="unknown-publication-time"`: the registry did not report a publication time for the candidate, so the observation window cannot be satisfied. The candidate is never suggested until a publication time can be confirmed.
+  - The series is removed once no candidate is being withheld (the candidate matured and was suggested, or it no longer exists upstream).
 
 ## Kubernetes Version Metrics
 
